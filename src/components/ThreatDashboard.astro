@@ -1,0 +1,372 @@
+---
+// Define types
+interface Indicator {
+  id: number;
+  indicator: string;
+  type: string;
+  created: string;
+  content: string;
+  title: string;
+  description: string;
+  expiration: string | null;
+  is_active: number;
+  role: string | null;
+}
+
+interface Pulse {
+  id: string;
+  name: string;
+  description: string;
+  author_name: string;
+  modified: string;
+  created: string;
+  revision: number;
+  tlp: string;
+  public: number;
+  adversary: string;
+  indicators: Indicator[];
+  tags?: string[];
+}
+
+interface ThreatData {
+  timestamp: string;
+  source: string;
+  pulse_count: number;
+  pulses: Pulse[];
+}
+
+// Fetch data from your Azure Function API
+const apiUrl = 'https://threat-collector-nick-h4h9cbh6g8ggb7cs.eastus-01.azurewebsites.net/api/threats/latest';
+
+let data: ThreatData;
+try {
+  console.log('Fetching threat data from API...');
+  const response = await fetch(apiUrl);
+  if (!response.ok) {
+    throw new Error(`HTTP error! status: ${response.status}`);
+  }
+  data = await response.json();
+  console.log(`Loaded ${data.pulse_count} threat pulses from API`);
+} catch (error) {
+  console.error('Error fetching threat data:', error);
+  // Fallback to empty data
+  data = {
+    timestamp: new Date().toISOString(),
+    source: 'alienvault_otx',
+    pulse_count: 0,
+    pulses: []
+  };
+}
+
+// Sort pulses by date (most recent first)
+const pulses = (data.pulses || []).sort((a: Pulse, b: Pulse) => {
+  const dateA = new Date(a.modified || a.created).getTime();
+  const dateB = new Date(b.modified || b.created).getTime();
+  return dateB - dateA;
+});
+
+// Calculate stats
+let domainCount = 0;
+let ipCount = 0;
+let hashCount = 0;
+let urlCount = 0;
+let totalIndicators = 0;
+
+pulses.forEach((pulse: Pulse) => {
+  const indicators = pulse.indicators || [];
+  indicators.forEach((ind: Indicator) => {
+    totalIndicators++;
+    const type = ind.type?.toLowerCase() || '';
+    
+    if (type === 'domain' || type === 'hostname') domainCount++;
+    else if (type.includes('ipv') || type === 'ip') ipCount++;
+    else if (type.includes('hash') || type.includes('md5') || type.includes('sha')) hashCount++;
+    else if (type === 'url' || type === 'uri') urlCount++;
+  });
+});
+
+const stats = {
+  totalPulses: pulses.length,
+  totalIndicators,
+  domains: domainCount,
+  ips: ipCount,
+  hashes: hashCount,
+  urls: urlCount
+};
+
+// Group indicators by type
+function groupIndicatorsByType(indicators: Indicator[]) {
+  const grouped: Record<string, Indicator[]> = {};
+  indicators.forEach(ind => {
+    const type = ind.type || 'unknown';
+    if (!grouped[type]) grouped[type] = [];
+    grouped[type].push(ind);
+  });
+  return grouped;
+}
+---
+
+<div class="min-h-screen bg-gradient-to-br from-gray-900 via-slate-900 to-black">
+  <div class="max-w-7xl mx-auto px-4 py-8">
+    
+    <!-- Modern Header -->
+    <header class="mb-12">
+      <div class="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-800 via-slate-900 to-slate-800 border border-cyan-500/30 shadow-2xl">
+        <!-- Animated background pattern -->
+        <div class="absolute inset-0 opacity-10">
+          <div class="absolute inset-0" style="background-image: repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(6, 182, 212, 0.1) 10px, rgba(6, 182, 212, 0.1) 20px);"></div>
+        </div>
+        
+        <div class="relative z-10 p-8 text-center">
+          <div class="flex items-center justify-center gap-4 mb-4">
+            <svg class="w-16 h-16 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
+            </svg>
+            <h1 class="text-5xl md:text-6xl font-black text-white tracking-tight">
+              Threat Intelligence <span class="text-cyan-400">Dashboard</span>
+            </h1>
+          </div>
+          <div class="flex items-center justify-center gap-2 text-cyan-300 mb-2">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <time id="last-update" class="text-lg font-semibold">
+              Last Updated: {new Date().toLocaleString()}
+            </time>
+          </div>
+          <p class="text-gray-400 text-sm font-medium">
+            Powered by <span class="text-cyan-400 font-semibold">AlienVault OTX API</span>
+          </p>
+        </div>
+      </div>
+    </header>
+
+    <!-- Stats Grid -->
+    <section aria-labelledby="stats-heading" class="mb-12">
+      <h2 id="stats-heading" class="sr-only">Threat Statistics Overview</h2>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-6">
+        
+        <article class="group relative bg-gradient-to-br from-cyan-600 to-blue-700 rounded-2xl p-6 shadow-xl transform hover:scale-105 hover:shadow-cyan-500/50 transition-all duration-300 border border-cyan-400/30">
+          <div class="absolute inset-0 bg-cyan-400/10 rounded-2xl blur-xl group-hover:bg-cyan-400/30 transition-all -z-10"></div>
+          <h3 class="text-white/80 text-xs font-bold uppercase tracking-wider mb-3">Total Threat Pulses</h3>
+          <p class="text-5xl font-black text-white">{stats.totalPulses}</p>
+        </article>
+
+        <article class="group relative bg-gradient-to-br from-blue-600 to-indigo-700 rounded-2xl p-6 shadow-xl transform hover:scale-105 hover:shadow-blue-500/50 transition-all duration-300 border border-blue-400/30">
+          <div class="absolute inset-0 bg-blue-400/10 rounded-2xl blur-xl group-hover:bg-blue-400/30 transition-all -z-10"></div>
+          <h3 class="text-white/80 text-xs font-bold uppercase tracking-wider mb-3">Total Indicators</h3>
+          <p class="text-5xl font-black text-white">{stats.totalIndicators.toLocaleString()}</p>
+        </article>
+
+        <article class="group relative bg-gradient-to-br from-emerald-600 to-teal-700 rounded-2xl p-6 shadow-xl transform hover:scale-105 hover:shadow-emerald-500/50 transition-all duration-300 border border-emerald-400/30">
+          <div class="absolute inset-0 bg-emerald-400/10 rounded-2xl blur-xl group-hover:bg-emerald-400/30 transition-all -z-10"></div>
+          <h3 class="text-white/80 text-xs font-bold uppercase tracking-wider mb-3">Domains</h3>
+          <p class="text-5xl font-black text-white">{stats.domains.toLocaleString()}</p>
+        </article>
+
+        <article class="group relative bg-gradient-to-br from-sky-600 to-cyan-700 rounded-2xl p-6 shadow-xl transform hover:scale-105 hover:shadow-sky-500/50 transition-all duration-300 border border-sky-400/30">
+          <div class="absolute inset-0 bg-sky-400/10 rounded-2xl blur-xl group-hover:bg-sky-400/30 transition-all -z-10"></div>
+          <h3 class="text-white/80 text-xs font-bold uppercase tracking-wider mb-3">IP Addresses</h3>
+          <p class="text-5xl font-black text-white">{stats.ips}</p>
+        </article>
+
+        <article class="group relative bg-gradient-to-br from-orange-600 to-red-700 rounded-2xl p-6 shadow-xl transform hover:scale-105 hover:shadow-orange-500/50 transition-all duration-300 border border-orange-400/30">
+          <div class="absolute inset-0 bg-orange-400/10 rounded-2xl blur-xl group-hover:bg-orange-400/30 transition-all -z-10"></div>
+          <h3 class="text-white/80 text-xs font-bold uppercase tracking-wider mb-3">File Hashes</h3>
+          <p class="text-5xl font-black text-white">{stats.hashes.toLocaleString()}</p>
+        </article>
+
+        <article class="group relative bg-gradient-to-br from-pink-600 to-rose-700 rounded-2xl p-6 shadow-xl transform hover:scale-105 hover:shadow-pink-500/50 transition-all duration-300 border border-pink-400/30">
+          <div class="absolute inset-0 bg-pink-400/10 rounded-2xl blur-xl group-hover:bg-pink-400/30 transition-all -z-10"></div>
+          <h3 class="text-white/80 text-xs font-bold uppercase tracking-wider mb-3">URLs</h3>
+          <p class="text-5xl font-black text-white">{stats.urls}</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Threat Pulses Section -->
+    <section aria-labelledby="threats-heading" class="bg-gradient-to-br from-slate-800/50 to-slate-900/50 rounded-3xl p-8 shadow-2xl border border-cyan-500/20 backdrop-blur-sm">
+      <header class="mb-8 flex items-center justify-between">
+        <h2 id="threats-heading" class="text-4xl font-black text-white flex items-center gap-3">
+          <svg class="w-10 h-10 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          Recent Threat Pulses
+        </h2>
+        <span class="text-cyan-400 text-sm font-semibold bg-cyan-900/30 px-4 py-2 rounded-full border border-cyan-500/30">
+          Newest First
+        </span>
+      </header>
+      
+      <div class="space-y-6">
+        {pulses.length === 0 ? (
+          <div class="text-center py-12">
+            <p class="text-gray-400 text-xl">No threat data available. Waiting for data collection...</p>
+          </div>
+        ) : (
+          pulses.map((pulse: Pulse, pulseIndex: number) => {
+            const groupedIndicators = groupIndicatorsByType(pulse.indicators || []);
+            const indicatorTypes = Object.keys(groupedIndicators);
+            const totalCount = pulse.indicators?.length || 0;
+            
+            return (
+              <details class="group bg-gradient-to-r from-slate-800/90 to-slate-900/90 rounded-2xl border-2 border-slate-700 hover:border-cyan-500 transition-all duration-300 hover:shadow-xl hover:shadow-cyan-500/20" id={`pulse-${pulseIndex}`}>
+                <summary class="cursor-pointer p-6 hover:bg-slate-800/70 transition-colors list-none" aria-label={`View details for ${pulse.name}`}>
+                  <div class="flex justify-between items-start gap-4">
+                    <div class="flex-1 min-w-0">
+                      <h3 class="text-2xl font-bold text-white mb-3 group-open:text-cyan-400 transition-colors truncate" title={pulse.name}>
+                        {pulse.name}
+                      </h3>
+                      <div class="flex flex-wrap gap-3 items-center">
+                        <time class="bg-gradient-to-r from-cyan-500 to-blue-600 text-white px-4 py-2 rounded-full text-sm font-bold shadow-lg inline-flex items-center gap-2">
+                          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                          </svg>
+                          {new Date(pulse.modified || pulse.created).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </time>
+                        <span class="text-cyan-400 font-semibold text-lg inline-flex items-center gap-2 bg-cyan-900/30 px-3 py-1 rounded-full">
+                          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                          </svg>
+                          {totalCount.toLocaleString()} Indicators
+                        </span>
+                        {totalCount > 100 && (
+                          <span class="bg-yellow-500 text-black px-3 py-1 rounded-full text-xs font-bold" title="Large dataset - may take time to load">
+                            ⚡ Large Dataset
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <svg class="w-8 h-8 text-cyan-400 group-open:rotate-180 transition-transform duration-300 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </div>
+                </summary>
+                
+                <div class="px-6 pb-6 space-y-6 border-t-2 border-slate-700 pt-6">
+                  {pulse.description && (
+                    <div class="bg-slate-900/80 rounded-xl p-5 border border-cyan-500/20">
+                      <h4 class="text-cyan-400 font-bold text-lg mb-3 flex items-center gap-2">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        Description
+                      </h4>
+                      <p class="text-gray-300 leading-relaxed">{pulse.description}</p>
+                    </div>
+                  )}
+                  
+                  {/* Indicator Summary */}
+                  <div class="bg-slate-900/80 rounded-xl p-5 border border-cyan-500/20">
+                    <h4 class="text-cyan-400 font-bold text-lg mb-4 flex items-center gap-2">
+                      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                      </svg>
+                      Indicator Summary ({totalCount.toLocaleString()} Total)
+                    </h4>
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                      {indicatorTypes.map((type: string) => (
+                        <div class="bg-slate-800/70 rounded-lg p-4 border border-cyan-500/20 hover:border-cyan-400 transition-colors">
+                          <div class="text-cyan-400 font-bold text-sm uppercase mb-1" title={`${type} indicators`}>{type}</div>
+                          <div class="text-white text-3xl font-black">{groupedIndicators[type].length.toLocaleString()}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Grouped Indicators */}
+                  <div class="bg-slate-900/80 rounded-xl p-5 border border-cyan-500/20">
+                    <h4 class="text-cyan-400 font-bold text-lg mb-4 flex items-center gap-2">
+                      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+                      </svg>
+                      Indicators by Type (First 50 shown per type)
+                    </h4>
+                    
+                    <div class="space-y-4">
+                      {indicatorTypes.map((type: string, typeIndex: number) => {
+                        const indicators = groupedIndicators[type];
+                        const displayCount = Math.min(50, indicators.length);
+                        const hasMore = indicators.length > 50;
+                        
+                        return (
+                          <details class="bg-slate-800/50 rounded-lg border border-slate-700 hover:border-cyan-500 transition-colors" id={`type-${pulseIndex}-${typeIndex}`}>
+                            <summary class="cursor-pointer p-4 hover:bg-slate-700/50 transition-colors list-none flex justify-between items-center" aria-label={`View ${type} indicators`}>
+                              <span class="font-bold">
+                                <span class="text-cyan-400">{type}</span>
+                                <span class="text-gray-400 ml-2">({indicators.length.toLocaleString()})</span>
+                              </span>
+                              <span class="text-xs text-gray-400">
+                                {hasMore ? `Showing ${displayCount} of ${indicators.length.toLocaleString()}` : 'Click to expand'}
+                              </span>
+                            </summary>
+                            <div class="p-4 space-y-2 max-h-96 overflow-y-auto bg-slate-900/50">
+                              {indicators.slice(0, displayCount).map((ind: Indicator) => (
+                                <div class="bg-slate-800/70 border border-slate-700 hover:border-cyan-400 rounded p-3 transition-all hover:shadow-lg group">
+                                  <code class="text-emerald-400 font-mono text-sm break-all group-hover:text-cyan-300 transition-colors block" title={ind.indicator}>
+                                    {ind.indicator}
+                                  </code>
+                                </div>
+                              ))}
+                              {hasMore && (
+                                <div class="bg-yellow-500/10 border border-yellow-500/50 rounded-lg p-4 text-center" role="alert">
+                                  <p class="text-yellow-300 font-semibold">
+                                    ⚠️ Showing first {displayCount} of {indicators.length.toLocaleString()} {type} indicators
+                                  </p>
+                                  <p class="text-yellow-200 text-sm mt-1">Download the full dataset for complete list</p>
+                                </div>
+                              )}
+                            </div>
+                          </details>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  
+                  {pulse.tags && pulse.tags.length > 0 && (
+                    <div>
+                      <h4 class="text-cyan-400 font-bold text-sm uppercase mb-3">Tags</h4>
+                      <div class="flex flex-wrap gap-2">
+                        {pulse.tags.map((tag: string) => (
+                          <span class="bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white px-4 py-2 rounded-full text-sm font-bold shadow-lg transform hover:scale-105 transition-all inline-flex items-center gap-2" title={`Tag: ${tag}`}>
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+                            </svg>
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </details>
+            );
+          })
+        )}
+      </div>
+    </section>
+  </div>
+</div>
+
+<style>
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+</style>
+
+<script>
+  setInterval(() => {
+    const updateEl = document.getElementById('last-update');
+    if (updateEl) {
+      updateEl.textContent = `Last Updated: ${new Date().toLocaleString()}`;
+    }
+  }, 1000);
+</script>
